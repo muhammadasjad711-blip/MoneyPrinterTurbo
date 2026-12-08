@@ -1,4 +1,4 @@
-name: Publish test video download
+name: Transfer pyramid video download
 on:
   workflow_dispatch:
 permissions:
@@ -12,7 +12,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: short-video
-          run-id: '48141877985'
+          run-id: '48145389809'
           github-token: ${{ github.token }}
           path: rendered
       - name: Publish the MP4
@@ -21,9 +21,9 @@ jobs:
         run: |
           source_file=$(find rendered -type f -name '*.mp4' -print -quit)
           test -n "$source_file"
-          cp -- "$source_file" leaves-color-test.mp4
-          gh release create test-video-run-4 leaves-color-test.mp4 \
+          cp -- "$source_file" pyramids-source.mp4
+          gh release create pyramids-video-run-5 pyramids-source.mp4 \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
-            --title 'MoneyPrinterTurbo test video' \
-            --notes 'Direct MP4 download for the leaf color smoke test from Actions run #4.'
+            --title 'Pyramid facts video' \
+            --notes 'Source render for the historic pyramid facts video.'
