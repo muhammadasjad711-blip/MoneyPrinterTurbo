@@ -1,0 +1,105 @@
+name: Generate a film with Seedance 2.5
+on:
+  workflow_dispatch:
+    inputs:
+      brief:
+        description: Film idea, setting, and visual direction
+        required: true
+        type: string
+      narration:
+        description: Optional narration (maximum 1200 characters)
+        type: string
+      aspect:
+        description: Film aspect ratio
+        type: choice
+        options: ['16:9', '9:16']
+        default: '16:9'
+      approve_paid_render:
+        description: Approve paid Dreamina clip generation for this run
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  film:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Validate film inputs
+        env:
+          BRIEF: ${{ inputs.brief }}
+          NARRATION: ${{ inputs.narration }}
+          APPROVED: ${{ inputs.approve_paid_render }}
+          USEAPI_TOKEN: ${{ secrets.USEAPI_TOKEN }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          if [[ -z "${BRIEF//[[:space:]]/}" || ${#NARRATION} -gt 1200 ]]; then
+            echo '::error::Provide a film brief and keep optional narration to 1200 characters or fewer.'
+            exit 1
+          fi
+          if [[ "$APPROVED" == true && ( -z "$USEAPI_TOKEN" || ( -z "$NARRATION" && -z "$GEMINI_API_KEY" ) ) ]]; then
+            echo '::error::Add USEAPI_TOKEN and either GEMINI_API_KEY or a narration script.'
+            exit 1
+          fi
+      - name: Install MoneyPrinterTurbo
+        run: |
+          python -m pip install uv
+          uv sync --frozen
+      - name: Validate Seedance CLI without submitting paid work
+        run: |
+          uv run --no-sync python cli.py --help > cli-help.txt
+          grep -F -- '--confirm-useapi-charge' cli-help.txt
+          grep -F -- '--video-clip-duration' cli-help.txt
+      - name: Render and assemble the film
+        if: inputs.approve_paid_render
+        env:
+          BRIEF: ${{ inputs.brief }}
+          NARRATION: ${{ inputs.narration }}
+          ASPECT: ${{ inputs.aspect }}
+          USEAPI_TOKEN: ${{ secrets.USEAPI_TOKEN }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          umask 077
+          trap 'rm -f config.toml' EXIT
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          config = {
+              'llm_provider': 'gemini',
+              'gemini_api_key': os.environ['GEMINI_API_KEY'],
+              'gemini_model_name': 'gemini-3.1-flash-lite',
+              'video_source': 'useapi',
+              'useapi_video_model': 'seedance-2.5',
+              'useapi_resolution': '720p',
+              'subtitle_provider': 'edge',
+          }
+          lines = ['log_level = "INFO"', '[app]']
+          lines.extend(f'{key} = {json.dumps(value)}' for key, value in config.items())
+          Path('config.toml').write_text('\n'.join(lines) + '\n', encoding='utf-8')
+          PY
+          unset GEMINI_API_KEY
+          narration=()
+          if [[ -n "$NARRATION" ]]; then
+            narration=(--video-script "$NARRATION")
+          fi
+          uv run --no-sync python cli.py --video-subject "$BRIEF" "${narration[@]}" \
+            --video-source useapi --confirm-useapi-charge --video-aspect "$ASPECT" \
+            --video-clip-duration 8 --bgm-type none --stop-at video
+      - name: Upload the finished film
+        if: inputs.approve_paid_render
+        uses: actions/upload-artifact@v4
+        with:
+          name: seedance-film
+          path: storage/tasks/**/final-*.mp4
+          if-no-files-found: error
+          retention-days: 7
