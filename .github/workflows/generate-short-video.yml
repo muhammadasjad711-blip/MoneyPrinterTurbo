@@ -7,6 +7,10 @@ on:
         description: Video topic or short brief
         required: true
         type: string
+      script:
+        description: Optional ready-to-read narration to use if Gemini is unavailable
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -24,11 +28,12 @@ jobs:
           python-version: '3.11'
       - name: Check provider configuration
         env:
+          SCRIPT: ${{ inputs.script }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
         run: |
-          if [[ -z "$GEMINI_API_KEY" ]]; then
-            echo '::error::Add GEMINI_API_KEY as a repository Actions secret.'
+          if [[ -z "$GEMINI_API_KEY" && -z "$SCRIPT" ]]; then
+            echo '::error::Add GEMINI_API_KEY as a repository Actions secret or enter a narration script.'
             exit 1
           fi
       - name: Install the locked dependencies
@@ -42,6 +47,7 @@ jobs:
           ffmpeg -version
       - name: Render the video
         env:
+          SCRIPT: ${{ inputs.script }}
           TOPIC: ${{ inputs.topic }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
@@ -57,7 +63,7 @@ jobs:
           config = {
               'llm_provider': 'gemini',
               'gemini_api_key': os.environ['GEMINI_API_KEY'],
-              'gemini_model_name': os.environ.get('GEMINI_MODEL', ''),
+              'gemini_model_name': os.environ.get('GEMINI_MODEL') or 'gemini-3.1-flash-lite',
               'video_source': 'pexels',
               'pexels_api_keys': [os.environ['PEXELS_API_KEY']] if os.environ['PEXELS_API_KEY'] else [],
               'subtitle_provider': 'edge',
@@ -75,7 +81,11 @@ jobs:
             media=(--video-source local --video-materials workflow-media/backdrop.mp4)
           fi
           unset GEMINI_API_KEY PEXELS_API_KEY
-          uv run --no-sync python cli.py --video-subject "$TOPIC" "${media[@]}" --video-aspect 9:16 --bgm-type none --stop-at video
+          narration=()
+          if [[ -n "$SCRIPT" ]]; then
+            narration=(--video-script "$SCRIPT")
+          fi
+          uv run --no-sync python cli.py "${narration[@]}" --video-subject "$TOPIC" "${media[@]}" --video-aspect 9:16 --bgm-type none --stop-at video
       - name: Upload the finished MP4
         uses: actions/upload-artifact@v4
         with:
