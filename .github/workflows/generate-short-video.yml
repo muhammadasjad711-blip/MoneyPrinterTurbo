@@ -11,6 +11,10 @@ on:
         description: Optional ready-to-read narration to use if Gemini is unavailable
         required: false
         type: string
+      scene_images:
+        description: Optional comma-separated image paths already in this repo, in scene order
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -48,6 +52,7 @@ jobs:
       - name: Render the video
         env:
           SCRIPT: ${{ inputs.script }}
+          SCENE_IMAGES: ${{ inputs.scene_images }}
           TOPIC: ${{ inputs.topic }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
@@ -73,7 +78,34 @@ jobs:
           Path('config.toml').write_text('\n'.join(lines) + '\n', encoding='utf-8')
           PY
           media=(--video-source pexels)
-          if [[ -z "$PEXELS_API_KEY" ]]; then
+          if [[ -n "$SCENE_IMAGES" ]]; then
+            mkdir -p workflow-media
+            clips=$(python - <<'PY'
+          from pathlib import Path
+          import os
+          import subprocess
+
+          root = Path.cwd().resolve()
+          scenes = [Path(s.strip()).resolve() for s in os.environ['SCENE_IMAGES'].split(',') if s.strip()]
+          if not 1 <= len(scenes) <= 12:
+              raise SystemExit('Enter between 1 and 12 scene images.')
+          clips = []
+          for index, scene in enumerate(scenes, 1):
+              if not scene.is_relative_to(root) or not scene.is_file() or scene.suffix.lower() not in {'.jpg', '.jpeg', '.png', '.webp'}:
+                  raise SystemExit('Use existing JPG, PNG, or WebP paths from this repository.')
+              clip = f'workflow-media/scene-{index:02}.mp4'
+              zoom = ('1+0.09*on/191' if index % 2 else '1.09-0.09*on/191')
+              filters = ('scale=1440:2560:force_original_aspect_ratio=increase,crop=1440:2560,'
+                         f'zoompan=z={zoom}:x=iw/2-iw/zoom/2:y=ih/2-ih/zoom/2:d=192:s=720x1280:fps=24,setsar=1')
+              subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-y', '-i', str(scene),
+                              '-vf', filters, '-frames:v', '192', '-an', '-c:v', 'libx264',
+                              '-pix_fmt', 'yuv420p', '-preset', 'fast', clip], check=True)
+              clips.append(clip)
+          print(','.join(clips))
+          PY
+            )
+            media=(--video-source local --video-materials "$clips" --video-concat-mode sequential --video-clip-duration 8)
+          elif [[ -z "$PEXELS_API_KEY" ]]; then
             mkdir -p workflow-media
             ffmpeg -hide_banner -loglevel error -y -f lavfi \
               -i 'gradients=s=720x1280:r=24:c0=0x081a34:c1=0x096b75:c2=0x3d2968:n=3:speed=0.02:d=40' \
