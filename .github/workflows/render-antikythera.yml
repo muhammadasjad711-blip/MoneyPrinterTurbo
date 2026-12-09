@@ -1,0 +1,47 @@
+name: Render Ancient Mysteries pilot
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  render:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install render tools
+        run: |
+          if ! command -v ffmpeg >/dev/null || [[ ! -f /usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf ]]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core
+          fi
+          python -m pip install Pillow piper-tts
+      - name: Download licensed photos and offline voice model
+        run: |
+          mkdir antikythera-build
+          for file in make.py pvoice.py script.txt credits.txt; do
+            cp "antikythera-$file" "antikythera-build/$file"
+          done
+          cd antikythera-build
+          commons=https://upload.wikimedia.org/wikipedia/commons
+          curl -fLsS --retry 2 --max-time 50 "$commons/c/c8/Antikythera_Fragment_A_%28Front%29.webp" -o front.webp
+          curl -fLsS --retry 2 --max-time 50 "$commons/a/aa/Antikythera_Fragment_A_%28Back%29.webp" -o back.webp
+          curl -fLsS --retry 2 --max-time 50 "$commons/7/76/Antikythera_model_front_panel_Mogi_Vicentini_2007.JPG" -o model.jpg
+          voice=https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium
+          curl -fLsS --retry 2 --max-time 90 "$voice.onnx" -o lessac.onnx
+          curl -fLsS --retry 2 --max-time 50 "$voice.onnx.json" -o lessac.onnx.json
+      - name: Synthesize narration and render video
+        run: |
+          python antikythera-build/pvoice.py
+          python antikythera-build/make.py
+          ffprobe -v error -show_entries format=duration:stream=codec_type,width,height Echoes-Across-Time-Antikythera.mp4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Echoes-Across-Time-Antikythera
+          path: Echoes-Across-Time-Antikythera.mp4
+          if-no-files-found: error
+          retention-days: 7
